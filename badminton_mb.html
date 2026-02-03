@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>배드민턴 코트 배정 (모바일)</title>
+<style>
+body { font-family: Arial, sans-serif; background:#f5f5f5; padding:10px; }
+h1 { margin-top:0; font-size:1.5em; text-align:center; }
+button { padding:12px 16px; margin:6px 2px; font-size:16px; cursor:pointer; border-radius:6px; }
+.tab { display:none; }
+.tab.active { display:block; }
+.tab-btn { background:#ddd; border:none; border-radius:6px; font-size:16px; }
+.tab-btn.active { background:#333; color:#fff; }
+table { border-collapse:collapse; width:100%; background:#fff; font-size:16px; }
+th, td { border:1px solid #ccc; padding:10px; text-align:center; word-break:break-word; }
+.court { background:#fff; border:2px solid #333; border-radius:10px; padding:12px; margin-top:12px; font-size:16px; }
+.free { color:green; font-weight:bold; }
+.ready { color:orange; font-weight:bold; }
+.playing { color:red; font-weight:bold; }
+input[type=checkbox] { transform:scale(1.5); margin:0 8px; }
+@media (max-width: 480px) {
+  th, td { padding:8px; font-size:14px; }
+  button { font-size:14px; padding:10px 14px; }
+}
+</style>
+</head>
+<body>
+
+<h1>🏸 배드민턴 코트 관리</h1>
+
+<div style="text-align:center;">
+  <button class="tab-btn active" onclick="showTab(0)">👥 참석자 체크</button>
+  <button class="tab-btn" onclick="showTab(1)">🏸 코트 배정</button>
+</div>
+
+<!-- ================= 참석자 탭 ================= -->
+<div class="tab active">
+  <h2>참석자 체크</h2>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>참석</th>
+          <th>이름</th>
+          <th>등급</th>
+          <th>게임수</th>
+          <th>상태</th>
+        </tr>
+      </thead>
+      <tbody id="playerTable"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ================= 코트 탭 ================= -->
+<div class="tab">
+  <h2>코트 관리</h2>
+  <div style="text-align:center; margin-bottom:10px;">
+    <button onclick="assign(false)">🎯 실력 비슷하게 배정</button>
+    <button onclick="assign(true)">🔀 섞어서 배정</button>
+  </div>
+
+  <div id="courts"></div>
+</div>
+
+<script>
+/*************************************************
+ * 🔧 참가자 설정 영역
+ *************************************************/
+const PLAYER_CONFIG = [
+  { name: "김철수", level: "A" },
+  { name: "이영희", level: "A" },
+  { name: "이영애", level: "A" },
+  { name: "박민수", level: "B" },
+  { name: "정지민", level: "B" },
+  { name: "김지수", level: "B" },
+  { name: "최수진", level: "C" },
+  { name: "한현우", level: "C" },
+  { name: "박수지", level: "C" },
+  { name: "윤서연", level: "D" },
+  { name: "장동현", level: "D" },
+  { name: "주진용", level: "D" },
+];
+
+const players = PLAYER_CONFIG.map(p => ({
+  name: p.name,
+  level: p.level,
+  games: 0,
+  present: false,
+  playing: false
+}));
+
+const courts = [1,2,3,4].map(i => ({
+  id: i,
+  status: "free",
+  members: [],
+  startTime: null
+}));
+
+function showTab(idx){
+  document.querySelectorAll(".tab").forEach((t,i)=>t.classList.toggle("active", i===idx));
+  document.querySelectorAll(".tab-btn").forEach((b,i)=>b.classList.toggle("active", i===idx));
+}
+
+function renderPlayers(){
+  const tb = document.getElementById("playerTable");
+  tb.innerHTML = "";
+  players.forEach((p,i)=>{
+    tb.innerHTML += `
+      <tr>
+        <td>
+          <input type="checkbox" ${p.present ? "checked" : ""} onchange="players[${i}].present=this.checked">
+        </td>
+        <td>${p.name}</td>
+        <td>${p.level}</td>
+        <td>${p.games}</td>
+        <td>${p.playing ? "게임중" : "대기"}</td>
+      </tr>
+    `;
+  });
+}
+
+function renderCourts(){
+  const div = document.getElementById("courts");
+  div.innerHTML = "";
+
+  courts.forEach(c=>{
+    const cls = c.status === "free" ? "free" : c.status === "ready" ? "ready" : "playing";
+    const label = c.status === "free" ? "미사용" : c.status === "ready" ? "시작 전" : "사용중";
+
+    let elapsed = "";
+    if(c.status === "playing" && c.startTime){
+      const diff = Math.floor((Date.now() - c.startTime)/1000);
+      const min = String(Math.floor(diff/60)).padStart(2,"0");
+      const sec = String(diff%60).padStart(2,"0");
+      elapsed = ` ⏱ ${min}:${sec}`;
+    }
+
+    div.innerHTML += `
+      <div class="court">
+        <h3>${c.id}번 코트 - <span class="${cls}">${label}</span>${elapsed}</h3>
+        <div style="text-align:center; margin-top:6px;">
+          <button onclick="startGame(${c.id})" ${c.status!=="ready"?"disabled":""}>사용 시작</button>
+          <button onclick="endGame(${c.id})" ${c.status!=="playing"?"disabled":""}>종료</button>
+        </div>
+        <p>${c.members.map(m=>`${m.name}(${m.level})`).join(", ")}</p>
+      </div>
+    `;
+  });
+
+  const waiting = players.filter(p => p.present && !p.playing);
+  if(waiting.length){
+    div.innerHTML += `
+      <div class="court">
+        <h3>대기 인원 (${waiting.length}명)</h3>
+        <p>${waiting.map(p=>`${p.name}(${p.level})`).join(", ")}</p>
+      </div>
+    `;
+  }
+}
+
+function assign(mix){
+  const assignableCourts = courts.filter(c => c.status !== "playing");
+
+  assignableCourts.forEach(c=>{
+    c.members = [];
+    if(c.status !== "playing") c.status = "free";
+  });
+
+  let pool = players.filter(p=>p.present && !p.playing);
+  if(pool.length < 1){ alert("배정 가능한 인원이 부족합니다."); return; }
+
+  pool.sort((a,b)=>{
+    if(!mix && a.level!==b.level) return a.level.localeCompare(b.level);
+    if(mix) return Math.random()-0.5;
+    return a.games-b.games;
+  });
+
+  assignableCourts.forEach(c=>{
+    if(pool.length>=4){
+      const newMembers = pool.splice(0,4);
+      c.members = newMembers;
+      c.status = "ready";
+    }
+  });
+
+  renderCourts();
+}
+
+function startGame(id){
+  const c = courts.find(x=>x.id===id);
+  c.status = "playing";
+  c.startTime = Date.now();
+  c.members.forEach(p=>{ p.playing=true; p.games++; });
+  renderPlayers();
+  renderCourts();
+}
+
+function endGame(id){
+  const c = courts.find(x=>x.id===id);
+  c.members.forEach(p=>p.playing=false);
+  c.members=[];
+  c.status="free";
+  c.startTime=null;
+  renderPlayers();
+  renderCourts();
+}
+
+setInterval(renderCourts, 1000);
+renderPlayers();
+renderCourts();
+</script>
+</body>
+</html>
